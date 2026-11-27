@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PZone Minimap meatie
 // @namespace    http://tampermonkey.net/
-// @version      1.9.2
+// @version      1.10.0
 // @description  -
 // @author       meatie
 // @match        https://pixelzone.io/*
@@ -54,11 +54,12 @@ var subfolders = false; //True means use subfolders images and templates
 var vers = "Minimap: meatie";
 var range = 6; //margin for showing the map window
 
-var x, y, zoomlevel, zooming_out, zooming_in, zoom_time, x_window, y_window, coorDOM, gameWindow;
+var zoomlevel, zooming_out, zooming_in, zoom_time, x_world, y_world, coorDOM, gameWindow;
 var toggle_show, counter, image_list, needed_templates, mousemoved;
 var minimap, minimap_board, minimap_cursor, minimap_box, minimap_text;
 var ctx_minimap, ctx_minimap_board, ctx_minimap_cursor;
 var playercountNode, bumpSpan, starttm, moderator, pal, shifted;
+var gamezoom, seldiv;
 var Colors, sounds = [];
 var autoColor = true, currentcolor=-1, currentcolor2=-1;
 
@@ -72,21 +73,30 @@ function startup() {
   if(window.timerDiv) return;
   console.log("# startup");
   var i, c;
+  // mod check
   i = document.getElementsByClassName("_user-button_1056s_1");
   if(i && i.length) i=i[0].parentElement.parentElement.parentElement;
   moderator = (i && i.childElementCount>1);
   if(moderator) window.timerDiv = i;
   else {
-    window.timerDiv = document.getElementsByClassName("_center_16o3w_14 _top_16o3w_18 _fit-content_xd2n8_34");
+    window.timerDiv = document.getElementsByClassName("counter");
     if(!window.timerDiv.length) {window.timerDiv=0; return};
-    window.timerDiv = window.timerDiv[0].firstChild; //div with 2 spans+img
-    window.timerDiv.childNodes[2].remove(); //img
-    window.timerDiv = window.timerDiv.firstChild; //span
+    window.timerDiv = window.timerDiv[0]; //div with span+svg
+    window.timerDiv.childNodes[1].remove(); //svg
+    //window.timerDiv = window.timerDiv.firstChild.firstChild; //span
   }
   window.clearInterval(starttm);
 
+  /*Import from pz code window.pz = 0;
+  var pzs = document.scripts[0].src.substr(20);
+  if(pzs.indexOf("index")>0) {
+    import(pzs).then((pz2) => {
+      window.pz = pz2;
+    });
+  }*/
+
   var t = getCookie("baseTemplateUrl");
-  var leftContainer, usersDiv;
+  var usersDiv;
   if(!t) {
     var msg = "URL location of template images and templates.json.";
     if(subfolders) msg = "Base URL where you have folders: templates and images."
@@ -99,14 +109,7 @@ function startup() {
   console.log(vers+". TemplateUrl", baseTemplateUrl);
   console.log("Try: listTemplates() and keys space, QERTYUIOP FGHJKLZ");
   gameWindow = document.getElementsByTagName("canvas")[0];
-  leftContainer = document.getElementsByClassName("_left_16o3w_27")[0];
-  usersDiv = leftContainer.childNodes[0];
-  window.focused = true;
-  //find DOM element of the displayed X, Y
-  i = document.getElementsByTagName('span');
-  for(c=0; c<i.length; c++) {
-    if(i[c].innerText.indexOf("y:")>0) coorDOM = i[c];
-  }
+  usersDiv = document.getElementsByClassName("users")[0];
   playercountNode = usersDiv.childNodes[0];
   if(playercountNode) {
     /*bumpSpan = document.createElement('span');
@@ -114,10 +117,13 @@ function startup() {
     playercountNode.parentElement.parentElement.appendChild(bumpSpan);
     setInterval(checkAlive, 1000);*/
   }
-  //coordinates of the middle of the window
-  x_window = y_window = 0;
+  seldiv = document.getElementsByClassName("sel")[0];
+  window.focused = true;
+  //DOM element of the displayed X, Y. Move it
+  coorDOM = document.getElementsByClassName("coords")[0];
+  coorDOM.style="height:27px;"; coorDOM.className="coords bg";
   //coordinates of cursor
-  x = y = 0;
+  x_world = y_world = 0;
   //list of all available templates
   window.template_list = null;
   zoomlevel = 18;
@@ -155,8 +161,8 @@ function startup() {
 
   var div = document.createElement('div');
   div.setAttribute('class', 'post block bc2');
-  div.innerHTML = '<style>#not_Used{display: none !important}</style>\n' +
-    '<div id="minimapbg" style="background-color:rgba(0,0,0,0.5); border-radius:12px; position:absolute; right:6px; bottom:6px; z-index:1;">' +
+  div.innerHTML = '' +
+    '<div id="minimapbg" style="background-color:rgba(0,0,0,0.5); border-radius:12px; position:absolute; right:6px; bottom:6px; font-family:sans-serif; z-index:9;">' +
     '<div class="posy unselectable" id="posyt" style="background-size:100%; color:#fff; text-align:center; line-height:32px; vertical-align:middle; width:auto; height:auto; padding:6px 8px;">' +
     '<div id="minimap-text"></div>' +
     '<div id="minimap-title" style="line-height: 15px; font-size: 0.9em;">' + vers + '</div>' +
@@ -172,7 +178,7 @@ function startup() {
     '</div>' +
     '</div>';
   document.body.appendChild(div);
-	document.getElementById("auto-color").style=autoColor?'cursor:pointer;color:red':'cursor:pointer';
+  document.getElementById("auto-color").style=autoColor?'cursor:pointer;color:red':'cursor:pointer';
 
   minimap = document.getElementById("minimap");
   minimap_board = document.getElementById("minimap-board");
@@ -202,17 +208,17 @@ function startup() {
   drawBoard();
   drawCursor();
 
-  document.getElementsByClassName("_ratio_1owdq_1")[0].parentElement.style = "position:absolute;left:158px;zoom:0.79";
-  pal = document.getElementsByClassName("_ratio_1owdq_1")[0].firstChild.firstChild;
-  // Loop the color divs, add tooltips
+  //Palette: Move it and tag colors
+  pal = document.getElementsByClassName("pal")[0];
+  pal.style = "position:absolute;left:90px;zoom:0.66";
+  // Loop the color divs, add tooltips with keybind
   for(i=0; i<16; i++) {
-    // Tag the div with color id
-    pal.childNodes[i].firstChild.lang = i;
-    pal.childNodes[i].firstChild.title = "QERTYUIOPFGHJKLZ".substr(i,1)+":"+i;
-		// identify selected one
-    if(pal.childNodes[i].firstChild.style.borderTopWidth != "0em") currentcolor = i;
+    pal.childNodes[i].lang = i; // Tag the div with color id
+    pal.childNodes[i].title = "QERTYUIOPFGHJKLZ".substr(i,1)+":"+i;
+	// selected one
+    if(pal.childNodes[i].className=="active") currentcolor = i;
   }
-	pal.addEventListener('click', (e) => {
+  pal.addEventListener('click', (e) => {
     var c = parseInt(e.target.lang);
     if(!isNaN(c)) currentcolor = c;
   }, false);
@@ -225,7 +231,7 @@ function startup() {
   };
   document.getElementById("auto-color").onclick = function () {
     autoColor = !autoColor;
-		document.getElementById("auto-color").style=autoColor?'cursor:pointer;color:red':'cursor:pointer';
+    document.getElementById("auto-color").style=autoColor?'cursor:pointer;color:red':'cursor:pointer';
   };
   document.getElementById("zoom-plus").addEventListener('mousedown', function (e) {
     e.preventDefault();
@@ -246,10 +252,9 @@ function startup() {
     zooming_out = false;
   }, false);
 
-  gameWindow.addEventListener('mouseup', function (evt) {
+  /*gameWindow.addEventListener('mouseup', function (evt) {
     if (!toggle_show) return;
-  }, false);
-
+  }, false); */
   gameWindow.addEventListener('mousemove', mymousemove, false);
 
   setInterval(updateloop, 60000);
@@ -275,15 +280,13 @@ window.addEventListener('load', function() {
 
 function mymousemove(evt) {
   if(!toggle_show || !coorDOM || !window.focused) return;
-  var coordsXY = coorDOM.innerHTML.split(/\s?[xy:]+/);
-  var x_new = parseInt(coordsXY[1]);
-  var y_new = parseInt(coordsXY[2]);
+  var coordsXY = coorDOM.innerHTML.split(/[xy<]/);
+  var x_new = parseInt(coordsXY[2]);
+  var y_new = parseInt(coordsXY[5]);
   //console.log('at',x_new, y_new);
-  if (x != x_new || y != y_new) {
-    x = x_new;
-    y = y_new;
-    x_window = x;
-    y_window = y;
+  if (x_world != x_new || y_world != y_new) {
+    x_world = x_new;
+    y_world = y_new;
     if(shifted) loadTemplates();
     else mousemoved = true;
   }
@@ -356,6 +359,7 @@ function updateloop() {
       if(this.status == 200) {
         window.template_list = JSON.parse(this.responseText);
         getCenter();
+        loadTemplates();
       }
       if(this.status == 0 || this.status > 399) setCookie("baseTemplateUrl", "");
    }
@@ -364,7 +368,11 @@ function updateloop() {
   xmlhttp.timeout = 800;
   xmlhttp.send();
   image_list = [];
-  loadTemplates();
+  //loadTemplates();
+  var b = document.getElementsByClassName("bastion");
+  if(b.length) {
+
+  }
 }
 
 function toggleShow(newValue) {
@@ -418,16 +426,10 @@ function loadTemplates() {
   if(!toggle_show) return;
   if(window.template_list == null || !minimap_box) return;
   //console.log('loadTemplates',template_list);
-
-  var x_left = x_window * 1 - minimap.width / zoomlevel / 2;
-  var x_right = x_window * 1 + minimap.width / zoomlevel / 2;
-  var y_top = y_window * 1 - minimap.height / zoomlevel / 2;
-  var y_bottom = y_window * 1 + minimap.height / zoomlevel / 2;
-  //console.log("x_left : " + x_left);
-  //console.log("x_right : " + x_right);
-  //console.log("y_top : " + y_top);
-  //console.log("y_bottom : " + y_bottom);
-  //console.log(template_list);
+  var x_left = x_world * 1 - minimap.width / zoomlevel / 2;
+  var x_right = x_world * 1 + minimap.width / zoomlevel / 2;
+  var y_top = y_world * 1 - minimap.height / zoomlevel / 2;
+  var y_bottom = y_world * 1 + minimap.height / zoomlevel / 2;
   var keys = [];
   for (var k in template_list) keys.push(k);
   needed_templates = [];
@@ -440,8 +442,8 @@ function loadTemplates() {
     var temp_yb = temp_y + template_list[template].height;
     // if (temp_xr <= x_left || temp_yb <= y_top || temp_x >= x_right || temp_y >= y_bottom)
     //    continue;
-    if (!x_window.between(temp_x-range, temp_xr+range)) continue;
-    if (!y_window.between(temp_y-range, temp_yb+range)) continue;
+    if (!x_world.between(temp_x-range, temp_xr+range)) continue;
+    if (!y_world.between(temp_y-range, temp_yb+range)) continue;
     //console.log("Template " + template + " is in range!");
     needed_templates.push(template);
   }
@@ -485,8 +487,8 @@ function loadImage(imagename) {
 
 function drawTemplates() {
   ctx_minimap.clearRect(0, 0, minimap.width, minimap.height);
-  var x_left = x_window * 1 - minimap.width / zoomlevel / 2;
-  var y_top = y_window * 1 - minimap.height / zoomlevel / 2;
+  var x_left = x_world * 1 - minimap.width / zoomlevel / 2;
+  var y_top = y_world * 1 - minimap.height / zoomlevel / 2;
   for (var i = 0; i < needed_templates.length; i++) {
     var template = needed_templates[i];
     var xoff = (template_list[template].x * 1 - x_left * 1) * zoomlevel;
@@ -521,15 +523,14 @@ function drawBoard() {
 }
 
 function drawCursor() {
-  var x_left = x_window * 1 - minimap.width / zoomlevel / 2;
-  var x_right = x_window * 1 + minimap.width / zoomlevel / 2;
-  var y_top = y_window * 1 - minimap.height / zoomlevel / 2;
-  var y_bottom = y_window * 1 + minimap.height / zoomlevel / 2;
+  var x_left = x_world * 1 - minimap.width / zoomlevel / 2;
+  var x_right = x_world * 1 + minimap.width / zoomlevel / 2;
+  var y_top = y_world * 1 - minimap.height / zoomlevel / 2;
+  var y_bottom = y_world * 1 + minimap.height / zoomlevel / 2;
   ctx_minimap_cursor.clearRect(0, 0, minimap_cursor.width, minimap_cursor.height);
-  if (x < x_left || x > x_right || y < y_top || y > y_bottom) return;
-  var xoff_c = x - x_left;
-  var yoff_c = y - y_top;
-
+  if (x_world < x_left || x_world > x_right || y_world < y_top || y_world > y_bottom) return;
+  var xoff_c = x_world - x_left;
+  var yoff_c = y_world - y_top;
   ctx_minimap_cursor.beginPath();
   ctx_minimap_cursor.lineWidth = zoomlevel / 6;
   ctx_minimap_cursor.strokeStyle = "#ff1bfc";
@@ -538,12 +539,7 @@ function drawCursor() {
 }
 
 function getCenter() {
-  var s = window.location.search.split(",");
-  var cx = parseInt(s[0].split("=")[1]), cy = parseInt(s[1]);
-  x_window = cx;
-  y_window = cy;
-  //console.log("center: ", x_window, y_window);
-  loadTemplates();
+  //var s = window.location.hash.substr(1);
 }
 
 window.addEventListener('keydown', function(e) {
@@ -623,7 +619,7 @@ function clickColor(c) {
     clientX: 5, clientY: 5,
     bubbles: true
   });
-  pal.childNodes[c].firstChild.dispatchEvent(e);
+  pal.childNodes[c].dispatchEvent(e);
 }
 
 function setCookie(name,value) { //you can supply "minutes" as 3rd arg.
