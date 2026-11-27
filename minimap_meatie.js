@@ -349,6 +349,14 @@ window.listTemplates = function () {
 }
 
 function updateloop() {
+  //Remove cloudflare widget
+  var i = document.getElementsByTagName("input");
+  for(var j=0; j<i.length; i++) {
+    if(i[j].name.indexOf("cf-") >= 0 && i[j].value) {
+      var b = document.getElementsByClassName("bastion");
+      if(b.length) b[0].firstChild.firstChild.outerHTML="<div></div>";
+    }
+  }
   //console.log("Updating Template List");
   if(!toggle_show) return;
   // Get JSON of available templates
@@ -369,10 +377,6 @@ function updateloop() {
   xmlhttp.send();
   image_list = [];
   //loadTemplates();
-  var b = document.getElementsByClassName("bastion");
-  if(b.length) {
-
-  }
 }
 
 function toggleShow(newValue) {
